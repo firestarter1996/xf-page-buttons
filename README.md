@@ -2,6 +2,10 @@
 
 A plugin for Nagram XF. Round buttons in every chat move the messages exactly one screen up or down per tap, jump to the first message, and can sit on either side of the chat.
 
+## Now part of Scrolling
+
+Since 12-10-2026 this plugin lives inside the **Scrolling** plugin in Nagram XF, with its own on and off switch in that plugin's settings. Every setting carried over.
+
 ## Why I made it
 
 Long bot replies fill my chats. Flinging overshoots, and the stock button only jumps all the way to the bottom. I wanted to read a long thread one screen at a time.
