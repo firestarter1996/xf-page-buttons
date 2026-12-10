@@ -24,12 +24,12 @@ Long bot replies fill my chats. Flinging overshoots, and the stock button only j
 * Works in private chats, groups, channels and forum topics.
 
 ## Swap buttons position
+Off by default. On moves the whole button column to the left edge. Your messages, photos and albums stay on the right where Telegram puts them, each with its tail; everyone else's bubbles start just right of the buttons, with the sender picture before them, never under a button and never past the right edge. The switch **Mirror the chat when swapped** (off) brings back the older mirrored chat: your messages on the left, everyone else on the right, tails flipped.
 
-Off by default. On moves the whole button column to the left edge and mirrors the chat: your messages on the left, everyone else on the right, sender pictures on the right edge. Bubble tails flip too: everyone else's point right at their picture, yours point left, the way stock Telegram looks with the sides reversed.
-
-No button ever covers a message. Every bubble, yours and everyone else's, with or without a picture, albums and stickers included, starts to the right of the button column. Service messages and dates center in the space beside the buttons. With the switch off the buttons stay on the right and the chat keeps its usual sides, with the same free strip beside the buttons: your own messages and everyone else's stop to the left of them.
-
-A switch side button sits above the top button. One tap flips the column between right and left: the setting is saved and the open chat is laid out once on the new side.
+## What's new in 2.0.0 (12-10-2026)
+* With Swap on, your messages and photos sit on the right again, flush with the edge.
+* Everyone else's bubbles start right of the buttons; a sender picture sits before them.
+* The mirrored chat is now the switch Mirror the chat when swapped.
 
 ## What's new in 1.7.5 (11-15-2026)
 
