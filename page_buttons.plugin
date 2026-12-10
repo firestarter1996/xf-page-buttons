@@ -1,8 +1,14 @@
 __id__ = "page_buttons"
 __name__ = "Page Up Down"
-__description__ = "Adds top, page up and page down buttons to every chat. Each page tap moves the messages exactly one screen, top jumps to the first message (hold it to pick a date), and the end button gets an arrow with a line under it. All four buttons stay in place, and on either side every message, your own included, and every row of buttons under a message stays clear of them. Swap buttons position puts the buttons on the left and mirrors the chat, with your messages on the left, everyone else on the right and every message clear of the buttons and every bubble tail pointing the mirrored way. A switch button above top flips the side with one tap; hold it to hide all the buttons until the topic is opened again. Every button has white arrows and a white ring with a dark edge so it reads in the sun, and fills with your accent blue while pressed. Page up is the exact inverse, a white circle with a black ring and a black arrow, so the button used most stands out. A Height on screen slider moves the whole column up or down. Every tap on these buttons and on a topic tab gives a very short haptic tick, like a keyboard key press. The share button next to messages is hidden. Sending a message while you are scrolled up no longer jumps the chat to the bottom (a setting, Jump to bottom after sending, off by default). Made by [firestarter1996](https://github.com/firestarter1996)."
+__description__ = "Adds top, page up and page down buttons to every chat. Each page tap moves the messages exactly one screen, top jumps to the first message (hold it to pick a date and time), and the end button gets an arrow with a line under it. All four buttons stay in place, and on either side every message, your own included, and every row of buttons under a message stays clear of them. Swap buttons position puts the buttons on the left: your messages and photos stay on the right, everyone else's start right of the buttons, and every message stays clear of them (a second switch mirrors the whole chat instead). A switch button above top flips the side with one tap; hold it to hide all the buttons until the topic is opened again. Every button has white arrows and a white ring with a dark edge so it reads in the sun, and fills with your accent blue while pressed. Page up is the exact inverse, a white circle with a black ring and a black arrow, so the button used most stands out. A Height on screen slider moves the whole column up or down. Every tap on these buttons and on a topic tab gives a very short haptic tick, like a keyboard key press. The share button next to messages is hidden. Sending a message while you are scrolled up no longer jumps the chat to the bottom (a setting, Jump to bottom after sending, off by default). Made by [firestarter1996](https://github.com/firestarter1996)."
 __author__ = "firestarter1996"
-__version__ = "1.7.5"
+__version__ = "2.0.0"
+
+# 1.8.1 (owner 11-25-2026: "Do whatever you have to to prevent nova from redrawing, that makes the phone unusable"):
+# on the 8 Pro XF held 5 closed chat screens through this plugin's button listeners (each lambda kept its chat as a
+# default argument), and with them their full screen GPU buffers, about 4 GB of graphics memory, so Android killed
+# Nova for low memory again and again. Every listener and hold repeat now keeps its chat through a Java WeakReference,
+# and closed chats are dropped from the plugin's list on every new chat setup, so a closed chat can always be freed.
 
 # Two round buttons in the same style as the stock "scroll to bottom" button sit
 # right above it in the chat's side button column:
@@ -38,6 +44,15 @@ __version__ = "1.7.5"
 # Tails (1.4.0): with Swap on every bubble tail points the mirrored way: everyone else's toward their
 # picture on the right edge, yours toward the left. The bubble outline is mirrored once when its shape
 # is built (a hook on MessageDrawable.generatePath, which stock caches per cell), nothing per frame.
+# Tails (1.9.8, owner 12-09-2026: "I need u to switch the msg tails on xf. So tail to the right = sent from me, tail
+# to left = sent from someone else"): the 1.4.0 tail mirror is now a switch, off by default. With it off the outline
+# is left exactly as stock builds it (your tail on the right of your bubble, everyone else's on the left of theirs);
+# the bubbles stay where Swap puts them. Nothing new runs: the hook returns at its first line.
+# Bubbles (2.0.0, owner 12-10-2026: "some of my sent messages are far on the left side of the screen, even though they
+# should be right aligned", "Sending an image was left aligned to"): with the switch off (now "Mirror the chat when
+# swapped") Swap no longer mirrors the bubbles either. Your messages, photos and albums sit against the right edge
+# exactly where stock puts them; everyone else's start just right of the button column (sender pictures too). On =
+# the old mirrored chat with mirrored tails. Same hooks, once per layout, nothing per frame.
 # Sunlight look (1.4.1, owner 11-07-2026: "make the highlight colors of the page up down buttons pure
 # White? It's very hard for me to see them in the Sun. Or maybe light blue ... give them a border or
 # two"): every button of the cluster (top, page up, page down, end, switch side) gets pure white
@@ -116,6 +131,8 @@ LIFT_DEFAULT = 21
 OVERLAP_DP = 96
 REPEAT_FIRST_MS = 400
 REPEAT_MS = 350
+SEEK_MS = 600                 # 1.9.0: one 15 second jump per 0.6 s while a Puck arrow is held
+PUCK_DESC = ("Puck previous message", "Puck play or pause", "Puck next message")
 
 View = jclass("android.view.View")
 FrameLayoutParams = jclass("android.widget.FrameLayout$LayoutParams")
@@ -204,6 +221,39 @@ class _Touch(dynamic_proxy(OnTouchIface)):
         return False   # the button still gets the event, so a tap stays a tap
 
 
+class _DownTouch(dynamic_proxy(OnTouchIface)):
+    """1.9.4 (owner 12-01-2026 6:00 PM: "The play pause button ... is not instant. It's slow and laggs"): the Puck play
+    button acts on finger DOWN (not on lift), so the icon flips and the command goes out the moment it is touched."""
+
+    def __init__(self, fn):
+        super().__init__()
+        self.fn = fn
+
+    def onTouch(self, view, event):
+        try:
+            if int(event.getActionMasked()) == 0:
+                self.fn(view, int(event.getDownTime()))
+        except Exception as e:      # an error in a callback must never reach XF
+            _log("down touch: %s" % e)
+        return False   # the button still gets the event (its press ripple)
+
+
+class _DragTouch(dynamic_proxy(OnTouchIface)):
+    """1.7.6: the touch listener of the stock end button. It only takes the events while the column is being dragged
+    (after a hold); every other touch passes through untouched, so a tap stays a tap."""
+
+    def __init__(self, fn):
+        super().__init__()
+        self.fn = fn
+
+    def onTouch(self, view, event):
+        try:
+            return bool(self.fn(view, event))
+        except Exception as e:      # an error in a callback must never reach XF
+            _log("drag touch: %s" % e)
+            return False
+
+
 def _LongClick(fn):
     """The SDK's long click listener; an error is logged, never raised into Java."""
     def call(view):
@@ -215,13 +265,27 @@ def _LongClick(fn):
     return OnLongClickListener(call)
 
 
+_WeakRef = jclass("java.lang.ref.WeakReference")
+
+
+def _wk(o):
+    return _WeakRef(o)
+
+
+def _wget(w):
+    try:
+        return w.get() if w is not None else None
+    except Exception:
+        return None
+
+
 class _Repeat:
     """One page per run while the button is held; reposts itself only while held. The Java
     Runnable is the SDK's R, made once per button and kept, so the same object is reposted."""
 
     def __init__(self, plugin, chat, direction):
         self.plugin = plugin
-        self.chat = chat
+        self.chat = _wk(chat)       # 1.8.1: weak, a closed chat screen is never kept by a hold repeat
         self.direction = direction
         self.held = False
         self.runnable = R(self.run)
@@ -230,13 +294,37 @@ class _Repeat:
         try:
             if not self.held or not self.plugin.alive:
                 return
-            if not self.plugin._page(self.chat, self.direction):
+            chat = _wget(self.chat)
+            if chat is None:
+                self.held = False
+                return
+            if not self.plugin._page(chat, self.direction):
                 self.held = False   # top or bottom reached
                 return
             self.plugin.handler.postDelayed(self.runnable, REPEAT_MS)
         except Exception as e:
             self.held = False
             _log("repeat: %s" % e)
+
+
+class _SeekRepeat:
+    """1.9.0: holding a Puck arrow jumps 15 seconds now and again every SEEK_MS while held (the SDK's R, kept)."""
+
+    def __init__(self, plugin, cmd):
+        self.plugin = plugin
+        self.cmd = cmd
+        self.held = False
+        self.runnable = R(self.run)
+
+    def run(self):
+        try:
+            if not self.held or not self.plugin.alive:
+                return
+            self.plugin._puck(self.cmd)
+            self.plugin.handler.postDelayed(self.runnable, SEEK_MS)
+        except Exception as e:
+            self.held = False
+            _log("seek repeat: %s" % e)
 
 
 class _Laid(dynamic_proxy(jclass("android.view.View$OnLayoutChangeListener"))):
@@ -253,6 +341,18 @@ class _Laid(dynamic_proxy(jclass("android.view.View$OnLayoutChangeListener"))):
                 self.fn()
         except Exception as e:      # an error in a callback must never reach XF
             _log("laid: %s" % e)
+
+
+class _TimeSet(dynamic_proxy(jclass("android.app.TimePickerDialog$OnTimeSetListener"))):
+    def __init__(self, fn):
+        super().__init__()
+        self.fn = fn
+
+    def onTimeSet(self, view, hour, minute):
+        try:
+            self.fn(int(hour), int(minute))
+        except Exception as e:      # an error in a callback must never reach XF
+            _log("time: %s" % e)
 
 
 class _DatePicked(dynamic_proxy(IntCallback)):
@@ -429,7 +529,17 @@ class PageButtonsPlugin(BasePlugin):
             Switch(key="enabled", text="Show page buttons in chats", default=True,
                    subtext="Up and down buttons that move the messages one screen per tap, and an end arrow with a line under it."),
             Switch(key="swap", text="Swap buttons position", default=False),
+            Switch(key="tails_mirror", text="Mirror the chat when swapped", default=False,
+                   subtext="Off: your own messages and photos sit on the right with their tail pointing right, everyone else's start right of the buttons with their tail pointing left, like stock Telegram. On: the whole chat is mirrored, bubbles and tails. Applies the next time a chat opens."),
         ] + self._size_rows() + [
+            Switch(key="drag", text="Hold the end button to drag the buttons", default=True,
+                   subtext="Hold the end arrow, then slide up or down to move the whole column. Let go on the other half of the screen to switch sides."),
+            Switch(key="glass", text="Live glass behind the buttons", default=False,
+                   subtext="Off is faster: the four buttons get a plain background, and scrolling a chat stays smooth. On blurs the chat behind every button on every frame."),
+            Switch(key="open_newest", text="Open chats at the newest message", default=True,
+                   subtext="A chat or topic you open lands on its newest message in one jump, not on the old spot or the first unread. The Claude Code group keeps its spot."),
+            Switch(key="puck_buttons", text="Puck buttons in the Claude Code group", default=True,
+                   subtext="Back one message, play and pause, and forward one message for Puck, in this column. Hold an arrow to jump 15 seconds. Takes effect when a topic is opened again."),
             Switch(key="jump_on_send", text="Jump to bottom after sending", default=False,
                    subtext="Off keeps the chat where you were reading when you send a message."),
             Switch(key="hide_share", text="Hide the share button", default=True,
@@ -458,6 +568,207 @@ class PageButtonsPlugin(BasePlugin):
         except Exception as e:
             _log("install: %s" % e)
 
+    def _unhook_row(self, h):
+        try:
+            self.unhook_method(h)
+            _log("stock rows: held %d draws until Offline Read was ready" % self.rows_held)
+        except Exception as e:
+            _log("stock row unhook: %s" % e)
+
+    def _puck(self, cmd):
+        """1.9.0: one Puck command to Offline Read (its PuckCtl, a Consumer left in the system properties)."""
+        try:
+            props = jclass("java.lang.System").getProperties()
+            # 1.9.6 (owner 12-02-2026: "The play button in pud buttons still isn't instant like stock xf wf button"):
+            # Offline Read 1.9.5 leaves an android.os.Handler; its dispatchMessage runs the command right here, inside
+            # this touch on the main thread, like the stock button (no queue thread, no wait behind the next frames).
+            # A framework class, so the 1.8.0 proxy error cannot happen. Off the main thread it posts itself.
+            h = props.get("puck.h")
+            if h is not None:
+                try:
+                    from java import cast
+                    m = jclass("android.os.Message").obtain()
+                    m.obj = jclass("java.lang.String")(cmd)
+                    cast(jclass("android.os.Handler"), h).dispatchMessage(m)
+                    return True
+                except Exception as e:
+                    _log("puck %s direct: %s" % (cmd, e))
+            # 1.9.3: Offline Read 1.8.0 takes commands through a plain JDK queue; the Consumer object it also leaves is
+            # refused by Python after Offline Read is reinstalled ("cannot create PuckCtl$1 proxy", 4:18 PM)
+            q = props.get("puck.q")
+            if q is not None:
+                q.offer(cmd)
+                return True
+            from java import cast
+            c = props.get("puck.ctl")
+            if c is None:
+                _log("puck %s: Offline Read is not ready" % cmd)
+                return False
+            cast(jclass("java.util.function.Consumer"), c).accept(cmd)
+            return True
+        except Exception as e:
+            _log("puck %s: %s" % (cmd, e))
+            return False
+
+    def _puck_down(self, view, down_ms):
+        """1.9.4: the play button on finger down: the icon flips at once (shown state only; Offline Read's real state
+        corrects it within 1.5 s if nothing changed), the tap time goes in puck.tapAt for Offline Read's timing lines,
+        and the toggle is queued right away."""
+        SC = jclass("android.os.SystemClock")
+        self.puck_down_at = int(SC.uptimeMillis())
+        props = jclass("java.lang.System").getProperties()
+        props.put("puck.tapAt", str(down_ms))
+        shown = getattr(self, "puck_shown", None)
+        if shown is None:
+            shown = str(jclass("java.lang.System").getProperty("puck.playing", "0")) == "1"
+        # 1.9.6: the tick and the icon first, then the command (it now runs inside this touch)
+        _tick(view)
+        ap = getattr(self, "puck_apply", None)
+        if ap is not None:
+            ap(not shown)
+        icon_ms = int(SC.uptimeMillis()) - down_ms
+        self._puck("toggle")
+        n = getattr(self, "puck_tap_logs", 0)
+        if n < 40:
+            self.puck_tap_logs = n + 1
+            _log("timing: tap to icon %d ms (now %s), toggle sent" % (icon_ms, "pause" if not shown else "play"))
+        try:
+            if getattr(self, "puck_fix_r", None) is not None:
+                self.handler.removeCallbacks(self.puck_fix_r)
+            self.puck_fix_r = R(lambda: self._puck_fix())
+            self.handler.postDelayed(self.puck_fix_r, 1500)
+        except Exception as e:
+            _log("puck fix: %s" % e)
+
+    def _puck_jump(self, view):
+        """1.9.5: a hold on the play button = jump to the message being read (PuckCtl "jump")."""
+        try:
+            _tick(view)
+            self._puck("jump")
+            if getattr(self, "puck_fix_r", None) is not None:
+                self.handler.removeCallbacks(self.puck_fix_r)
+            self.puck_fix_r = R(lambda: self._puck_fix())
+            self.handler.postDelayed(self.puck_fix_r, 700)
+        except Exception as e:
+            _log("puck jump: %s" % e)
+        return True
+
+    def _puck_fix(self):
+        """1.9.4: 1.5 s after a tap, the icon shows Offline Read's real state (puck.playing)."""
+        try:
+            ap = getattr(self, "puck_apply", None)
+            if ap is not None:
+                ap(None)
+        except Exception as e:
+            _log("puck fix: %s" % e)
+
+    def _puck_click(self, view):
+        """1.9.4: the click after a down already handled does nothing; a click with no down (TalkBack) toggles."""
+        try:
+            SC = jclass("android.os.SystemClock")
+            if int(SC.uptimeMillis()) - getattr(self, "puck_down_at", 0) < 1500:
+                return
+            _tick(view)
+            self._puck("toggle")
+        except Exception as e:
+            _log("puck click: %s" % e)
+
+    def _puck_state_listen(self, st):
+        """1.9.3 (owner 12-01-2026 4:19 PM): the play button shows pause while Puck plays. Offline Read sets the system
+        property puck.playing and runs the Runnable left in puck.onstate on each change (event driven, no polling).
+        1.9.7 (owner 12-06-2026 11:24 AM: "Pud buttons sometimes show play, even though puck is already reading"): every
+        open chat screen of the group has its own play button, and each one remembers the icon it shows. Before, only the
+        button of the screen opened last was updated, so going back to an earlier screen (another topic, a reopened chat)
+        showed whatever it had when it was covered. Only a button whose icon is wrong is redrawn."""
+        plugin = self
+        btns = getattr(self, "puck_btns", None)
+        if btns is None:
+            btns = self.puck_btns = {}      # button hash -> [weak button, shown icon or None]
+        b0 = st.btn.get("pplay")
+        if b0 is not None:
+            btns[int(b0.hashCode())] = [_wk(b0), None]
+
+        def paint(b, playing):
+            res, named = plugin._icon("baseline_pause_36_white" if playing else "baseline_play_arrow_36_white")
+            inner = get_private_field(b, "buttonView")
+            img = get_private_field(inner, "imageView") if inner is not None else None
+            if img is not None:
+                img.setImageDrawable(b.getContext().getDrawable(res).mutate())
+                try:
+                    inner.updateColors()
+                except Exception:
+                    pass
+
+        def apply(show=None):
+            playing = (str(jclass("java.lang.System").getProperty("puck.playing", "0")) == "1") if show is None else bool(show)
+            plugin.puck_shown = playing
+            for k, ent in list(btns.items()):
+                b = _wget(ent[0])
+                if b is None:
+                    btns.pop(k, None)       # its chat screen is gone
+                    continue
+                if ent[1] is playing:
+                    continue                # 1.9.4: same icon already shown, nothing redrawn
+                try:
+                    paint(b, playing)
+                    ent[1] = playing
+                except Exception as e:
+                    _log("puck icon: %s" % e)
+                if getattr(plugin, "puck_state_logged", 0) < 12:
+                    plugin.puck_state_logged = getattr(plugin, "puck_state_logged", 0) + 1
+                    _log("puck play button shows %s" % ("pause" if playing else "play"))
+        def safe():
+            try:
+                apply()
+            except Exception as e:
+                _log("puck icon: %s" % e)
+        if getattr(self, "puck_state_runnable", None) is None:
+            self.puck_state_runnable = R(safe)
+        self.puck_apply = apply
+        jclass("java.lang.System").getProperties().put("puck.onstate", self.puck_state_runnable)
+        apply()
+        self._puck_resync()
+
+    def _puck_resync(self):
+        """1.9.7: a Claude Code chat opened or came back (resume, screen on, back from the background): Offline Read 1.9.7
+        works out who is narrating right now, reopens its mpv event socket if needed and tells the buttons. Sent only when
+        Offline Read says it knows the command (puck.statecmd)."""
+        try:
+            props = jclass("java.lang.System").getProperties()
+            if props.get("puck.h") is not None and props.get("puck.statecmd") is not None:
+                self._puck("state")
+        except Exception as e:
+            _log("puck resync: %s" % e)
+
+    def _open_jump(self, chat):
+        """1.9.0: one jump to the newest message, on the next UI turn (after the load has filled the list)."""
+        w = _wk(chat)
+        plugin = self
+
+        def go():
+            c = _wget(w)
+            if c is None:
+                return
+            try:
+                fe = get_private_field(c, "forwardEndReached")
+                if fe is not None and bool(fe[0]):
+                    m = c.getClass().getDeclaredMethod("moveScrollToLastMessage", jclass("java.lang.Boolean").TYPE)
+                    m.setAccessible(True)
+                    m.invoke(c, True)
+                    _log("open: newest message, one jump")
+                else:
+                    set_private_field(c, "createUnreadMessageAfterId", 0)
+                    set_private_field(c, "returnToMessageId", 0)
+                    plugin.own_end = True
+                    try:
+                        c.scrollToLastMessage(True, False)
+                    finally:
+                        plugin.own_end = False
+                    _log("open: newest not loaded, loading the end")
+            except Exception as e:
+                _log("open jump: %s" % e)
+        self._post_once(go, 0)
+
     def _post_once(self, fn, delay):
         """fn once on the UI thread after delay ms; the run is kept while posted."""
         box = []
@@ -476,6 +787,9 @@ class PageButtonsPlugin(BasePlugin):
 
     def _load(self):
         self.chats = {}            # side buttons layout hash -> _Buttons
+        self.box_min = None        # 1.7.6: one line height of the message box in px (None = not read yet)
+        self.drag_lift = None      # 1.7.6: the lift in px while the column is being dragged
+        self.drag_btns = {}        # 1.7.6: stock end buttons that carry the drag listeners (hash -> (button, listener, state))
         self.end_icons = set()     # stock end buttons that already got the new icon
         self.enabled_t = 0.0
         self.step_dp = STEP_CHOICES[STEP_DEFAULT]
@@ -489,6 +803,12 @@ class PageButtonsPlugin(BasePlugin):
         self.fresh_hooks = False
         self.gutter_px = dp(GUTTER_DP)     # 1.7.4: the strip of the chat kept free for the button column
         self.tail_hook = False
+        self.tails_mirror = False      # 1.9.8: the 1.4.0 tail mirror is a switch, off by default
+        self.tails_applied = None      # the value the open chat was last laid out with
+        try:
+            self.tails_mirror = bool(self.get_setting("tails_mirror", False))
+        except Exception:
+            pass
         self.share_orig = None
         self.hide_share = bool(self.get_setting("hide_share", True))
         # 1.3.0: the Right / Left choice became one switch; an old Left choice turns it on
@@ -522,13 +842,15 @@ class PageButtonsPlugin(BasePlugin):
                     _log("setup: %s" % e)
 
         class DestroyHook(MethodHook):
-            def after_hooked_method(self, param):
+            def before_hooked_method(self, param):
+                # 1.7.6: runs BEFORE XF tears the screen down (afterwards its fields are already empty and the
+                # entry was never found, so every closed chat screen stayed in memory). Nothing of a closed chat
+                # screen stays referenced: a Java view that holds a Python listener that holds the chat screen is
+                # a loop neither memory collector can free, so every listener of this plugin is taken off here.
                 try:
-                    layout = get_private_field(param.thisObject, "sideControlsButtonsLayout")
-                    if layout is not None:
-                        plugin.chats.pop(int(layout.hashCode()), None)
-                except Exception:
-                    pass
+                    plugin._drop_chat(param.thisObject)
+                except Exception as e:
+                    _log("destroy: %s" % e)
 
         class PositionsHook(MethodHook):
             def after_hooked_method(self, param):
@@ -582,6 +904,102 @@ class PageButtonsPlugin(BasePlugin):
                 except Exception as e:
                     _log("end: %s" % e)
 
+        # 1.9.0 (owner 12-01-2026 1:58 PM: "I want an xf plugin that auto jumps to most recent in new chat. Or an add-on to
+        # one of my currents"): a chat screen just created, or a topic just switched to on the same screen, is marked; the
+        # first message load after that puts the list on the newest message in one jump (moveScrollToLastMessage: no
+        # scroll animation). If the newest messages are not loaded (opened far up at the first unread), the end is loaded
+        # once (scrollToLastMessage, as the end button). Then the mark is gone, so his own scrolling is never touched.
+        # Opening at a given message (a link, search, a reply or a date) keeps that message. Hooks run on create, topic
+        # switch and message loads only, never per frame or per scroll.
+        self.open_pending = {}
+        # 12-01-2026 2:06 PM (owner): "In cc chats, sometimes I want it to stay where it is when I re open. But In other
+        # chats, I usually want it to open at most recent." The Claude Code group (every topic) keeps XF's own reopen spot.
+        self.keep_spot = (-4209533823, -1004209533823)
+
+        class OpenMarkHook(MethodHook):
+            def after_hooked_method(self, param):
+                try:
+                    if not bool(plugin.get_setting("open_newest", True)) or not bool(plugin.get_setting("enabled", True)):
+                        return
+                    chat = param.thisObject
+                    args = chat.getArguments()
+                    if args is not None and (int(args.getInt("message_id", 0)) != 0 or bool(args.getBoolean("search_from_user", False))):
+                        return
+                    if int(get_private_field(chat, "chatMode") or 0) == MODE_SEARCH:
+                        return
+                    if int(chat.getDialogId()) in plugin.keep_spot:
+                        return
+                    if not bool(get_private_field(chat, "firstLoading")):
+                        msgs = get_private_field(chat, "messages")
+                        if msgs is not None and not msgs.isEmpty():
+                            plugin._open_jump(chat)          # loaded from the cache before the screen was built
+                            return
+                    plugin.open_pending[int(chat.hashCode())] = time.monotonic()
+                except Exception as e:
+                    _log("open mark: %s" % e)
+
+        class OpenLoadHook(MethodHook):
+            def after_hooked_method(self, param):
+                if not plugin.open_pending:
+                    return
+                try:
+                    chat = param.thisObject
+                    k = int(chat.hashCode())
+                    t = plugin.open_pending.get(k)
+                    if t is None or bool(get_private_field(chat, "firstLoading")):
+                        return
+                    if time.monotonic() - t > 8.0:
+                        plugin.open_pending.pop(k, None)      # too late: never jump under his own scrolling
+                        return
+                    msgs = get_private_field(chat, "messages")
+                    if msgs is None or msgs.isEmpty():
+                        return
+                    plugin.open_pending.pop(k, None)
+                    plugin._open_jump(chat)
+                except Exception as e:
+                    _log("open load: %s" % e)
+
+        try:
+            self.hook_method(ca_cls.getDeclaredMethod("createView", ctx_cls), OpenMarkHook())
+            obj_arr = jclass("[Ljava.lang.Object;")
+            it = jclass("java.lang.Integer").TYPE
+            self.hook_method(ca_cls.getDeclaredMethod("didReceivedNotification_messagesDidLoad", it, it, obj_arr), OpenLoadHook())
+        except Exception as e:
+            _log("open newest hooks: %s" % e)
+
+        # 1.9.0 (owner 12-01-2026: "Old puck buttons still render for a sec when launching xf"): this plugin loads seconds
+        # before Offline Read, so for the first 20 seconds after it loads, the stock button rows of Claude Code messages are
+        # not drawn until Offline Read raises its "puck.inline" flag (its own inline buttons are then drawn instead). The
+        # hook takes itself off once the flag is up or the 20 seconds pass, so it never hides a row for good.
+        sysc = jclass("java.lang.System")
+        t_load = time.monotonic()
+
+        class StockRowHook(MethodHook):
+            def before_hooked_method(self, param):
+                try:
+                    if plugin.row_hook is None:
+                        return
+                    if sysc.getProperty("puck.inline") is not None or time.monotonic() - t_load > 20.0:
+                        h, plugin.row_hook = plugin.row_hook, None
+                        plugin._post_once(lambda h=h: plugin._unhook_row(h), 0)
+                        return
+                    mo = param.thisObject.getMessageObject()
+                    if mo is not None and int(mo.getDialogId()) in plugin.keep_spot:
+                        param.setResult(None)
+                        plugin.rows_held += 1
+                except Exception as e:
+                    _log("stock row: %s" % e)
+
+        self.row_hook = None
+        self.rows_held = 0
+        try:
+            if sysc.getProperty("puck.inline") is None:
+                cell_cls = find_class("org.telegram.ui.Cells.ChatMessageCell")
+                self.row_hook = self.hook_method(cell_cls.getDeclaredMethod("drawBotButtons", jclass("android.graphics.Canvas"),
+                                                                            jclass("java.util.ArrayList"), jclass("java.lang.Integer").TYPE), StockRowHook())
+        except Exception as e:
+            _log("stock row hook: %s" % e)
+
         self.hook_method(ca_cls.getDeclaredMethod("onPageDownClicked"), EndHook())
         # 1.7.0 (owner 11-14-2026: "Whenever I transmit a message in XF, it automatically jumps to bottom ... I need a
         # setting that disables this, and it should be set to off"). XF jumps in two places when one of your own messages
@@ -599,6 +1017,12 @@ class PageButtonsPlugin(BasePlugin):
                     if not bool(param.args[0]) or not bool(get_private_field(chat, "forceScrollToTop")):
                         return
                     if bool(plugin.get_setting("jump_on_send", False)) or not bool(plugin.get_setting("enabled", True)):
+                        return
+                    # 1.9.9 (owner 12-09-2026: "One of the plugins is preventing me from being able to see the latest
+                    # message in updates topic"): only a jump for a message of YOURS is held. Before, every follow jump
+                    # was held once the new post sat below the screen, so in Updates (voice files hidden at 0 px by
+                    # Offline Read, stock no longer follows) Topic Scroll Memory's follow to a new bot post was cancelled.
+                    if not plugin._newest_is_mine(chat):
                         return
                     if plugin._scrolled_up(chat):
                         set_private_field(chat, "forceScrollToTop", False)
@@ -690,6 +1114,12 @@ class PageButtonsPlugin(BasePlugin):
             def after_hooked_method(self, param):
                 # another topic opened on this screen: a hidden cluster comes back
                 try:
+                    try:
+                        if bool(plugin.get_setting("open_newest", True)) and bool(plugin.get_setting("enabled", True)) \
+                                and int(param.thisObject.getDialogId()) not in plugin.keep_spot:
+                            plugin.open_pending[int(param.thisObject.hashCode())] = time.monotonic()
+                    except Exception:
+                        pass
                     layout = get_private_field(param.thisObject, "sideControlsButtonsLayout")
                     st = plugin.chats.get(int(layout.hashCode())) if layout is not None else None
                     if st is not None and st.hidden:
@@ -835,6 +1265,14 @@ class PageButtonsPlugin(BasePlugin):
                 self.enabled_t = 0.0
         except Exception as e:
             _log("lift down 2: %s" % e)
+        try:   # 1.7.6, once (owner 11-20-2026: "Buttons down 3"): 3% of the screen lower than where he has them
+            if not self.get_setting("lift_down_3", False):
+                cur = self._num("lift", LIFT_DEFAULT, LIFT_MIN, LIFT_MAX)
+                self.set_setting("lift", str(int(round(max(LIFT_MIN, cur - 3)))))
+                self.set_setting("lift_down_3", True)
+                self.enabled_t = 0.0
+        except Exception as e:
+            _log("lift down 3: %s" % e)
         try:   # 1.6.1, once (owner 11-14-2026: "yes add another 3%")
             if not self.get_setting("bump_103b", False):
                 cur = self._num("scale", SCALE_DEFAULT, SCALE_MIN, SCALE_MAX)
@@ -843,21 +1281,60 @@ class PageButtonsPlugin(BasePlugin):
                 self.enabled_t = 0.0
         except Exception as e:
             _log("size bump 3b: %s" % e)
+        self._free_leaked()
         _log("loaded %s, size %.2f, height %d" % (__version__, self._num("scale", SCALE_DEFAULT, SCALE_MIN, SCALE_MAX),
                                                  self._num("lift", LIFT_DEFAULT, LIFT_MIN, LIFT_MAX)))
 
+    @staticmethod
+    def _free_leaked():
+        """1.8.1, at load: closed chat screens that older versions' listeners still kept (a lambda with the chat as a
+        default argument) are let go, so they leave memory now and not only after XF restarts."""
+        try:
+            import gc
+            CA = jclass("org.telegram.ui.ChatActivity")
+            freed = set()
+            for o in gc.get_objects():
+                try:
+                    if type(o).__name__ == "function" and o.__defaults__:
+                        d = list(o.__defaults__)
+                        hit = False
+                        for i, x in enumerate(d):
+                            if isinstance(x, CA) and bool(x.isFinishing()):
+                                freed.add(int(jclass("java.lang.System").identityHashCode(x)))
+                                d[i] = None
+                                hit = True
+                        if hit:
+                            o.__defaults__ = tuple(d)
+                    elif type(o).__name__ == "_Repeat":
+                        x = getattr(o, "chat", None)
+                        if isinstance(x, CA) and bool(x.isFinishing()):
+                            o.chat = None
+                            o.held = False
+                except Exception:
+                    pass
+            _log("freed %d closed chat screens kept by older versions" % len(freed))
+        except Exception as e:
+            _log("free leaked: %s" % e)
+
     def on_plugin_unload(self):
         self.alive = False
+        try:   # 1.9.3: Offline Read must not call a listener of an unloaded plugin
+            props = jclass("java.lang.System").getProperties()
+            if getattr(self, "puck_state_runnable", None) is not None and props.get("puck.onstate") is not None:
+                props.remove("puck.onstate")
+            props.remove("xf.pb.gutter")
+        except Exception:
+            pass
         try:
             if self.install_run is not None:
                 self.handler.removeCallbacks(self.install_run)
             for r in list(self.onces):
                 self.handler.removeCallbacks(r)
             self.onces.clear()
-            for rep in self.repeats:
-                rep.held = False
-                self.handler.removeCallbacks(rep.runnable)
-            self.repeats = []
+            for st in list(self.chats.values()):       # 1.7.6: the repeat runs live with their chat's buttons
+                for rep in (getattr(st, "keep", None) or []):
+                    rep.held = False
+                    self.handler.removeCallbacks(rep.runnable)
         except Exception as e:
             _log("unload: %s" % e)
         if not self.loaded:
@@ -883,6 +1360,16 @@ class PageButtonsPlugin(BasePlugin):
                         st.laid = None
                 except Exception as e:
                     _log("unload laid: %s" % e)
+                try:    # 1.7.6: the stock end button gets XF's own long press back and loses the drag listener
+                    for key in list(self.drag_btns.keys()):
+                        ent = self.drag_btns.get(key)
+                        if ent is not None and ent[2] is st:
+                            self.drag_btns.pop(key, None)
+                            b, ly = ent[0], st.layout
+                            b.setOnTouchListener(None)
+                            b.setOnLongClickListener(_LongClick(lambda ly=ly, b=b: self._stock_long(ly, b)))
+                except Exception as e:
+                    _log("unload drag: %s" % e)
                 try:    # this plugin's own buttons leave the screen with it, so no old listener stays behind
                     for b in list(st.btn.values()):
                         b.setOnClickListener(None)
@@ -893,8 +1380,11 @@ class PageButtonsPlugin(BasePlugin):
                     _log("unload buttons: %s" % e)
                 try:    # the column box goes back to XF's own 300 dp
                     lp = st.layout.getLayoutParams()
-                    if lp is not None and int(lp.height) == -1:
-                        lp.height = dp(300)
+                    if lp is not None and (int(lp.height) == -1 or int(lp.width) > dp(57)):
+                        if int(lp.height) == -1:
+                            lp.height = dp(300)
+                        if int(lp.width) > dp(57):
+                            lp.width = dp(57)
                         st.layout.setLayoutParams(lp)
                 except Exception as e:
                     _log("unload box: %s" % e)
@@ -910,6 +1400,20 @@ class PageButtonsPlugin(BasePlugin):
             _log("unload post: %s" % e)
         self.hide_share = False
         self._apply_share()
+
+    def _newest_is_mine(self, chat):
+        """1.9.9: True when the newest real message loaded in this chat is one you sent."""
+        try:
+            msgs = get_private_field(chat, "messages")
+            if msgs is None:
+                return False
+            for i in range(min(int(msgs.size()), 8)):
+                m = msgs.get(i)
+                if m is not None and int(m.getId()) != 0:
+                    return bool(m.isOut())
+        except Exception as e:
+            _log("newest mine: %s" % e)
+        return False
 
     def _scrolled_up(self, chat):
         """True when the newest message is not at the bottom edge of the list (the same test stock uses)."""
@@ -952,9 +1456,83 @@ class PageButtonsPlugin(BasePlugin):
         except Exception:
             return int(RDrawable.pagedown), False
 
+    @staticmethod
+    def _weak(cw, fn, *a):
+        c = _wget(cw)
+        if c is None:
+            return False
+        return fn(c, *a)
+
+    def _drop_chat(self, chat):
+        """Takes every listener of this plugin off one chat screen and forgets it (1.7.6, shared with 1.8.1's prune)."""
+        layout = get_private_field(chat, "sideControlsButtonsLayout")
+        for key in list(self.chats.keys()):
+            st = self.chats.get(key)
+            if st is None:
+                continue
+            mine = (st.chat is not None and st.chat == chat) or \
+                   (layout is not None and st.layout is not None and st.layout == layout)
+            if not mine:
+                continue
+            self.chats.pop(key, None)
+            for r in (getattr(st, "keep", None) or []):
+                r.held = False
+                r.chat = None
+            try:   # 1.9.7: a closed screen's play button is no longer kept up to date
+                pp = st.btn.get("pplay")
+                if pp is not None and getattr(self, "puck_btns", None):
+                    self.puck_btns.pop(int(pp.hashCode()), None)
+            except Exception:
+                pass
+            try:
+                for b in list(st.btn.values()):
+                    b.setOnClickListener(None)
+                    b.setOnLongClickListener(None)
+                    b.setOnTouchListener(None)
+                if getattr(st, "laid", None) is not None:
+                    st.layout.removeOnLayoutChangeListener(st.laid)
+                    st.laid = None
+            except Exception as e:
+                _log("destroy listeners: %s" % e)
+            for dk in list(self.drag_btns.keys()):
+                ent = self.drag_btns.get(dk)
+                if ent is not None and ent[2] is st:
+                    self.drag_btns.pop(dk, None)
+                    try:
+                        ent[0].setOnTouchListener(None)
+                        ent[0].setOnLongClickListener(None)
+                    except Exception:
+                        pass
+            st.keep = None
+            st.chat = None
+            st.civ = None
+            st.holders = None
+            st.layout = None
+            st.btn = {}
+
+    def _prune(self, keep):
+        """1.8.1: chat screens that are closing or closed lose this plugin's entry and listeners, even when XF's
+        own destroy call was missed, so nothing of a closed chat stays reachable."""
+        for key in list(self.chats.keys()):
+            st = self.chats.get(key)
+            try:
+                c = getattr(st, "chat", None) if st is not None else None
+                if c is None or c == keep:
+                    continue
+                if bool(c.isFinishing()) or c.getParentActivity() is None:
+                    self._drop_chat(c)
+            except Exception as e:
+                _log("prune: %s" % e)
+
     def _setup(self, chat):
         if not bool(self.get_setting("enabled", True)):
             return
+        try:
+            if bool(chat.isFinishing()):
+                return      # 1.8.1: a setup posted for a chat that is already closing never brings it back
+        except Exception:
+            pass
+        self._prune(chat)
         layout = get_private_field(chat, "sideControlsButtonsLayout")
         lv = get_private_field(chat, "chatListView")
         if layout is None or lv is None:
@@ -964,6 +1542,15 @@ class PageButtonsPlugin(BasePlugin):
         self._apply_side(layout, chat)
         old = self.chats.get(int(layout.hashCode()))
         if old is not None:
+            # 1.9.7: this screen came back (onResume): its play button shows who is narrating now
+            try:
+                if old.btn.get("pplay") is not None:
+                    ap = getattr(self, "puck_apply", None)
+                    if ap is not None:
+                        ap(None)
+                    self._puck_resync()
+            except Exception as e:
+                _log("puck resume: %s" % e)
             return
         # 1.4.0: a chat screen first seen (also right after the plugin reloads) lays its messages out once
         # more, so bubbles laid out before the hooks existed get their place too (1.7.4: on the right side
@@ -974,14 +1561,25 @@ class PageButtonsPlugin(BasePlugin):
         # never two pairs: drop any buttons an earlier setup of this screen left behind
         for i in range(layout.getChildCount() - 1, -1, -1):
             child = layout.getChildAt(i)
-            if child is not None and str(child.getContentDescription()) in ("Go to top", "Page up", "Page down", "Switch button side"):
+            if child is not None and str(child.getContentDescription()) in ("Go to top", "Page up", "Page down", "Switch button side") + PUCK_DESC:
                 layout.removeView(child)
         rp = get_private_field(layout, "resourcesProvider")
         cp = get_private_field(layout, "colorProvider")
         factory = get_private_field(layout, "blurredBackgroundDrawableViewFactory")
         gravity = int(get_private_field(layout, "gravity"))
+        # 1.7.6: measured on the 6 Pro, the four live glass buttons made every frame of a scrolling chat about
+        # twice as long (38 ms against 19 ms: each one blurs the chat behind it on every frame). A plain
+        # background of the same shape, edge and shadow costs nothing while scrolling (20 ms).
+        if not self.get_setting("glass", False):
+            try:
+                flat = self._flat_factory(rp)
+                if flat is not None:
+                    factory = flat
+            except Exception as e:
+                _log("flat background: %s" % e)
         ctx = layout.getContext()
         made = {}
+        reps = []
         for which, icon, desc in (("up", "msg_go_up", "Page up"), ("down", "msg_go_down", "Page down")):
             res, named = self._icon(icon)
             b = RoundButton.create(ctx, 56, 28 if named else 48, rp, factory, cp, res)
@@ -991,11 +1589,10 @@ class PageButtonsPlugin(BasePlugin):
             b.setPivotY(float(dp(36)))
             b.setContentDescription(desc)
             direction = -1 if which == "up" else 1
-            b.setOnClickListener(OnClickListener(lambda v, c=chat, d=direction: (_tick(v), self._page(c, d))))
+            b.setOnClickListener(OnClickListener(lambda v, cw=_wk(chat), d=direction: (_tick(v), self._weak(cw, self._page, d))))
             rep_run = _Repeat(self, chat, direction)
-            self.repeats.append(rep_run)
-            if len(self.repeats) > 40:
-                del self.repeats[:20]   # old chats' buttons; their runs are not posted any more
+            reps.append(rep_run)        # 1.7.6: kept with this chat's buttons only (the old shared list held up to
+                                        # 20 closed chat screens in memory until newer chats pushed them out)
             b.setOnLongClickListener(_LongClick(lambda r=rep_run: self._hold_start(r)))
             b.setOnTouchListener(_Touch(lambda action, r=rep_run: self._hold_touch(r, action)))
             layout.addView(b, FrameLayoutParams(dp(56), dp(64), gravity))
@@ -1007,8 +1604,8 @@ class PageButtonsPlugin(BasePlugin):
         b.setPivotX(float(dp(28)))
         b.setPivotY(float(dp(36)))
         b.setContentDescription("Go to top")
-        b.setOnClickListener(OnClickListener(lambda v, c=chat: (_tick(v), self._go_top(c))))
-        b.setOnLongClickListener(_LongClick(lambda c=chat: self._pick_date(c)))
+        b.setOnClickListener(OnClickListener(lambda v, cw=_wk(chat): (_tick(v), self._weak(cw, self._go_top))))
+        b.setOnLongClickListener(_LongClick(lambda cw=_wk(chat): self._weak(cw, self._pick_date)))
         layout.addView(b, FrameLayoutParams(dp(56), dp(64), gravity))
         try:
             self._line_icon(b, "msg_go_up", True)
@@ -1021,12 +1618,62 @@ class PageButtonsPlugin(BasePlugin):
         b.setPivotX(float(dp(28)))
         b.setPivotY(float(dp(36)))
         b.setContentDescription("Switch button side")
-        b.setOnClickListener(OnClickListener(lambda v, c=chat: (_tick(v), self._flip_side(c))))
-        b.setOnLongClickListener(_LongClick(lambda bb=b, ly=layout: self._hide_cluster(bb, ly)))
+        b.setOnClickListener(OnClickListener(lambda v, cw=_wk(chat): (_tick(v), self._weak(cw, self._flip_side))))
+        b.setOnLongClickListener(_LongClick(lambda bb=b: self._toggle_sender_pics(bb)))   # 1.8.2
         layout.addView(b, FrameLayoutParams(dp(56), dp(64), gravity))
         st = _Buttons(chat, layout, made["top"], made["up"], made["down"], b)
+        st.keep = reps
         for v in (made["top"], made["up"], made["down"], b):
             self._sun_look(v, rp, v is made["up"])
+        # 1.9.0 (owner 12-01-2026 2:04 PM: "Yes build it that way"): in the Claude Code group the column also carries the
+        # Puck player: back one message, play and pause, forward one message; holding an arrow jumps 15 seconds. The
+        # taps go to Offline Read's PuckCtl on the phone (Telegram's own player, no network).
+        try:
+            if int(chat.getDialogId()) in self.keep_spot and bool(self.get_setting("puck_buttons", True)):
+                for key, names, desc, cmd, hold in (("pnext", ("baseline_skip_next_24_white", "player_new_next"), PUCK_DESC[2], "next", "seek:+15"),
+                                                    ("pplay", ("baseline_play_arrow_36_white", "audiosend_play", "player_new_play"), PUCK_DESC[1], "toggle", None),
+                                                    ("pprev", ("baseline_skip_previous_24_white", "player_new_previous"), PUCK_DESC[0], "prev", "seek:-15")):
+                    res, named = None, False
+                    for nm in names:
+                        try:
+                            res, named = int(getattr(RDrawable, nm)), True
+                            break
+                        except Exception:
+                            continue
+                    if res is None:
+                        res, named = self._icon("msg_go_up")
+                    pb = RoundButton.create(ctx, 56, 28, rp, factory, cp, res)
+                    pb.setPivotX(float(dp(28)))
+                    pb.setPivotY(float(dp(36)))
+                    pb.setContentDescription(desc)
+                    if key == "pplay":
+                        pb.setOnTouchListener(_DownTouch(lambda v, t: self._puck_down(v, t)))
+                        pb.setOnClickListener(OnClickListener(lambda v: self._puck_click(v)))
+                        # 1.9.5 (owner 12-05-2026: "I want a long press on pud play to jump the screen to the currently being
+                        # read puck msg"): holding play scrolls the topic to the message being narrated. Offline Read's
+                        # PuckCtl takes back the play or pause the finger down did, so a hold only jumps.
+                        pb.setOnLongClickListener(_LongClick(lambda vv=pb: self._puck_jump(vv)))
+                    else:
+                        pb.setOnClickListener(OnClickListener(lambda v, c=cmd: (_tick(v), self._puck(c))))
+                    if hold is not None:
+                        sr = _SeekRepeat(self, hold)
+                        reps.append(sr)
+                        pb.setOnLongClickListener(_LongClick(lambda r=sr: self._hold_start(r)))
+                        pb.setOnTouchListener(_Touch(lambda action, r=sr: self._hold_touch(r, action)))
+                    layout.addView(pb, FrameLayoutParams(dp(56), dp(64), gravity))
+                    self._sun_look(pb, rp, False)
+                    st.btn[key] = pb
+                # 1.9.2 (owner 12-01-2026 3:43 PM: "all of them should also all be in the same column. The 3 new buttons
+                # should go above pg up"): one column, so the column box keeps its stock width and never covers the chat
+                try:
+                    self._puck_state_listen(st)
+                except Exception as e:
+                    _log("puck state: %s" % e)
+                if not getattr(self, "puck_icons_logged", False):
+                    self.puck_icons_logged = True
+                    _log("puck buttons: ok")
+        except Exception as e:
+            _log("puck buttons: %s" % e)
         mode = int(get_private_field(chat, "chatMode") or 0)
         st.show = mode != MODE_SEARCH
         self.chats[int(layout.hashCode())] = st
@@ -1122,6 +1769,8 @@ class PageButtonsPlugin(BasePlugin):
         try:
             left = bool(self.get_setting("swap", False))
             self.side_left = left
+            tm = bool(self.get_setting("tails_mirror", False))
+            self.tails_mirror = tm
             lp = layout.getLayoutParams()
             if lp is None:
                 return
@@ -1141,6 +1790,15 @@ class PageButtonsPlugin(BasePlugin):
                 self._hook_tails()
             if self.tail_hook:
                 self._tail_drawables(chat, left)
+            if self.tails_applied != tm:
+                # 1.9.8: once per load and once per flip of the switch, the outlines are built again
+                first = self.tails_applied is None
+                self.tails_applied = tm
+                if chat is not None and left:
+                    self._relayout(chat)
+                if getattr(self, "group_off", None) is not None:
+                    self.group_off.clear()
+                _log("tails: %s%s" % ("chat mirrored" if tm else "stock sides (yours right, theirs left of the buttons)", "" if first else ", switch changed"))
         except Exception as e:
             _log("side: %s" % e)
 
@@ -1163,8 +1821,8 @@ class PageButtonsPlugin(BasePlugin):
 
         class TailHook(MethodHook):
             def after_hooked_method(self, param):
-                if not plugin.side_left:
-                    return
+                if not plugin.side_left or not plugin.tails_mirror:
+                    return          # 1.9.8: tails stay stock (yours right, everyone else's left) unless the switch is on
                 try:
                     d = param.thisObject
                     t = int(type_f.getInt(d))
@@ -1225,6 +1883,8 @@ class PageButtonsPlugin(BasePlugin):
             _log("row field: %s" % e)
         row_out = dp(10)
         out_trim = dp(9)
+        gap_in = dp(2)                 # 2.0.0: room between the button column and everyone else's bubble
+        av_w = dp(42)                  # sender picture width
 
         class LayoutHook(MethodHook):
             def after_hooked_method(self, param):
@@ -1263,6 +1923,30 @@ class PageButtonsPlugin(BasePlugin):
                         return
                     left0 = int(param.args[1])      # where the list placed the cell (stock spot)
                     group = cell.getCurrentMessagesGroup()
+                    if not plugin.tails_mirror:
+                        # 2.0.0: stock sides. Your own cells stay exactly where stock puts them (right edge); everyone
+                        # else's move right just enough to clear the button column, a sender picture with them.
+                        if group is not None and not bool(group.isDocuments):
+                            plugin._mirror_group(cell, group, parent, pw, vis.getBoolean(cell))
+                            return
+                        if mo.isOutOwner():
+                            return
+                        avatar = vis.getBoolean(cell)
+                        g = int(plugin.gutter_px) + gap_in
+                        bl = int(cell.getBackgroundDrawableLeft())
+                        br = int(cell.getBackgroundDrawableRight())
+                        if br <= bl:
+                            return
+                        # a sender picture sits at the column's edge and the bubble (its tail included) starts where the
+                        # picture ends, the mirror image of the mirrored chat
+                        off = (g + av_w - (left0 + bl)) if avatar else (g - (left0 + bl))
+                        off = max(0, min(off, pw - gap_r - (left0 + br)))   # never past the right edge
+                        if off > 0:
+                            cell.offsetLeftAndRight(off)
+                        img = cell.getAvatarImage() if avatar else None
+                        if img is not None:
+                            img.setImageX(float(max(g, left0 + bl + off - av_w)))   # never under the buttons
+                        return
                     if group is not None and not bool(group.isDocuments):
                         # 1.7.5 (owner 11-15-2026: "Message context menu also pops up if I click to view the left
                         # image, and then trigger the back button"): an album is one bubble made of one cell per
@@ -1291,6 +1975,8 @@ class PageButtonsPlugin(BasePlugin):
                     # stock side button (comments, go to message) 8 + 32 dp beside it
                     vis_l = (body_l - bl) - (tl if out else 0)
                     vis_r = (body_r - bl) + (0 if out else tl)
+                    # 1.9.8: with stock tails (the switch off) every bubble body keeps this exact place; the tail of
+                    # everyone else's bubble is drawn in the 6 dp between it and the buttons.
                     if int(side_f.getInt(cell)) != 0:
                         if out:
                             vis_l = min(vis_l, -side_gap)
@@ -1301,6 +1987,12 @@ class PageButtonsPlugin(BasePlugin):
                     right_lim = pw - (edge if avatar else gap_r)
                     ts = min(ts, right_lim - vis_r)
                     ts = max(ts, gutter - vis_l)
+                    if out and tl and not plugin.tails_mirror:
+                        # your own tail is on the right now: only a bubble so wide that this tail would leave
+                        # the screen moves left, at most the 6 dp its mirrored tail used to take
+                        over = ts + (br - bl) - right_lim
+                        if over > 0:
+                            ts = max(gutter, ts - min(over, tl))
                     off = ts - (left0 + bl)
                     if off != 0:
                         cell.offsetLeftAndRight(off)
@@ -1333,6 +2025,22 @@ class PageButtonsPlugin(BasePlugin):
                 gl = l if gl is None else min(gl, l)
                 gr = r if gr is None else max(gr, r)
             if not cells or gl is None or gr <= gl:
+                return
+            if not plugin.tails_mirror:
+                # 2.0.0: stock sides. Your album stays where stock puts it; anyone else's clears the button column.
+                mo = cell.getMessageObject()
+                g = int(plugin.gutter_px) + gap_in
+                if mo is not None and mo.isOutOwner():
+                    off = 0
+                else:
+                    off = max(0, min((g + av_w - gl) if avatar else (g - gl), pw - gap_r - gr))
+                for v, a in cells:
+                    if off != a:
+                        v.offsetLeftAndRight(off - a)
+                        off_map[int(v.hashCode())] = off
+                img = cell.getAvatarImage() if avatar else None
+                if img is not None:
+                    img.setImageX(float(max(g, gl + off - av_w)))
                 return
             right_lim = pw - (edge if avatar else gap_r)
             ts = pw - gr                         # the album's mirrored left edge
@@ -1403,7 +2111,9 @@ class PageButtonsPlugin(BasePlugin):
 
         class WidthHook(MethodHook):
             def after_hooked_method(self, param):
-                if not plugin.side_left:
+                if not plugin.side_left or not plugin.tails_mirror:
+                    # 2.0.0: Swap on with stock sides needs the same widths as the buttons on the right (a free strip
+                    # beside stock placed bubbles), only on the other side.
                     # 1.7.4: buttons on the right. Every text bubble (yours and everyone else's) gets the same
                     # widest width, small enough that a bubble starting beside a sender picture ends left of the
                     # button strip. Once per message when its text is laid out.
@@ -1442,7 +2152,7 @@ class PageButtonsPlugin(BasePlugin):
                     mo = param.thisObject
                     if int(mo.wantedBotKeyboardWidth) <= narrow or not plugin.enabled:
                         return                      # no button row (nearly every message): one field read
-                    if plugin.side_left:
+                    if plugin.side_left and plugin.tails_mirror:
                         lim = int(AU.displaySize.x) - int(plugin.gutter_px) - row_av
                     else:
                         lim = int(AU.displaySize.x) - int(plugin.gutter_px) - kind_pad(mo, row_av, row_plain, row_out_pad)
@@ -1535,11 +2245,53 @@ class PageButtonsPlugin(BasePlugin):
             if act is None:
                 return True
             td = get_private_field(chat, "themeDelegate")
-            cb = _DatePicked(lambda d, c=chat: c.jumpToDate(int(d)))
+            cb = _DatePicked(lambda d, c=chat: self._pick_time(c, int(d)))
             chat.showDialog(AlertsCreator.createCalendarPickerDialog(act, 1375315200000, cb, td).create())
         except Exception as e:
             _log("pick date: %s" % e)
         return True
+
+    def _pick_time(self, chat, day):
+        """1.8.0 (owner 11-23-2026: "Go to top date picker should also have hr and minute since i use xf all
+        day"): after the day, a 12 hour clock with AM and PM, set to now; OK jumps to the first message at or
+        after that minute (stock jump to date takes any second of the day). Cancel = no jump."""
+        try:
+            act = chat.getParentActivity()
+            if act is None:
+                chat.jumpToDate(day)
+                return
+            Cal = jclass("java.util.Calendar")
+            now = Cal.getInstance()
+            cb = _TimeSet(lambda h, m, c=chat, d=day: self._jump_time(c, d, h, m))
+            R = jclass("android.R$style")
+            try:
+                dark = bool(jclass("org.telegram.ui.ActionBar.Theme").isCurrentThemeDark())
+            except Exception:
+                dark = False
+            th = int(R.Theme_DeviceDefault_Dialog_Alert if dark else R.Theme_DeviceDefault_Light_Dialog_Alert)
+            dlg = jclass("android.app.TimePickerDialog")(act, th, cb, int(now.get(Cal.HOUR_OF_DAY)),
+                                                         int(now.get(Cal.MINUTE)), False)
+            dlg.setTitle("Jump to time")
+            chat.showDialog(dlg)
+        except Exception as e:
+            _log("pick time: %s" % e)
+            try:
+                chat.jumpToDate(day)
+            except Exception:
+                pass
+
+    def _jump_time(self, chat, day, hour, minute):
+        Cal = jclass("java.util.Calendar")
+        c = Cal.getInstance()
+        c.setTimeInMillis(int(day) * 1000)
+        c.set(Cal.HOUR_OF_DAY, max(0, min(23, int(hour))))
+        c.set(Cal.MINUTE, max(0, min(59, int(minute))))
+        c.set(Cal.SECOND, 0)
+        c.set(Cal.MILLISECOND, 0)
+        t = int(c.getTimeInMillis() // 1000)
+        set_private_field(chat, "wasManualScroll", True)
+        chat.jumpToDate(t)
+        _log("jump to %02d:%02d" % (hour, minute))
 
     def _line_icon(self, btn, icon, line_above):
         """Arrow plus a short line (above for top, below for end) on a round button."""
@@ -1575,6 +2327,87 @@ class PageButtonsPlugin(BasePlugin):
         except Exception:
             pass
 
+    # ---- 1.7.6: hold the end button, then drag the whole column (owner 11-20-2026: "Holding the go to end
+    # button lets him drag the button stack") ----
+
+    def _drag_setup(self, st, btn):
+        key = int(btn.hashCode())
+        if key in self.drag_btns:
+            return
+        touch = _DragTouch(lambda v, ev, st=st: self._drag_touch(st, v, ev))
+        self.drag_btns[key] = (btn, touch, st)      # the listener lives exactly as long as its chat screen
+        btn.setOnLongClickListener(_LongClick(lambda st=st, b=btn: self._drag_start(st, b)))
+        btn.setOnTouchListener(touch)
+
+    def _stock_long(self, layout, btn):
+        """XF's own long press of the end button (its listener lives on the column)."""
+        try:
+            l = get_private_field(layout, "onLongClickListener")
+            if l is not None:
+                return bool(l.onLongClick(BUTTON_PAGE_DOWN, btn))
+        except Exception as e:
+            _log("stock long: %s" % e)
+        return False
+
+    def _drag_start(self, st, btn):
+        if not self._is_enabled() or not st.show or not bool(self.get_setting("drag", True)):
+            return self._stock_long(st.layout, btn)
+        st.dragging = True
+        st.drag_y0 = None
+        st.drag_lift0 = float(self.lift_px)
+        try:
+            par = btn.getParent()
+            if par is not None:
+                par.requestDisallowInterceptTouchEvent(True)
+        except Exception:
+            pass
+        _tick(btn)
+        return True
+
+    def _drag_touch(self, st, view, ev):
+        if not getattr(st, "dragging", False):
+            return False
+        action = int(ev.getActionMasked())
+        size = jclass("org.telegram.messenger.AndroidUtilities").displaySize
+        h = max(1.0, float(size.y))
+        if action == 2:                                   # move
+            y = float(ev.getRawY())
+            if st.drag_y0 is None:
+                st.drag_y0 = y
+                return True
+            new = st.drag_lift0 + (st.drag_y0 - y)
+            new = float(round(max(0.0, min(new, h * LIFT_MAX / 100.0))))
+            if abs(new - self.lift_px) >= 2.0:            # a new place only when the finger really moved
+                self.drag_lift = new
+                self.lift_px = new
+                self._place(st)
+            return True
+        if action in (1, 3):                              # up, cancel
+            st.dragging = False
+            try:
+                view.setPressed(False)
+                view.cancelLongPress()
+            except Exception:
+                pass
+            pct = max(float(LIFT_MIN), min(float(LIFT_MAX), 100.0 * float(self.lift_px) / h))
+            self.drag_lift = None
+            self.set_setting("lift", "%.1f" % pct)
+            self.enabled_t = 0.0
+            if action == 1:
+                try:
+                    x = float(ev.getRawX())
+                    w = max(1.0, float(size.x))
+                    left = bool(self.get_setting("swap", False))
+                    if (left and x > w * 0.6) or (not left and x < w * 0.4):
+                        self._flip_side(st.chat)
+                except Exception as e:
+                    _log("drag side: %s" % e)
+            if int(st.layout.hashCode()) in self.chats:
+                self._place(st)
+            _log("dragged to %.1f%%" % pct)
+            return True
+        return True
+
     def _end_icon(self, holder):
         """Arrow with a line under it on the stock end button, once per button."""
         btn = holder.button
@@ -1587,6 +2420,16 @@ class PageButtonsPlugin(BasePlugin):
             self._sun_look(btn, get_private_field(btn, "resourcesProvider"))
         except Exception as e:
             _log("end look: %s" % e)
+
+    def _flat_factory(self, rp):
+        """A background factory that paints one plain colour instead of blurring the chat behind the view."""
+        Src = jclass("org.telegram.ui.Components.blur3.source.BlurredBackgroundSourceColor")
+        Fac = jclass("org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory")
+        k = Theme.key_windowBackgroundWhite
+        c = int(Theme.getColor(k, rp) if rp is not None else Theme.getColor(k))
+        src = Src()
+        src.setColor(jint(((c & 0x00FFFFFF) | 0xD9000000) - 0x100000000))
+        return Fac(src)
 
     def _sun_look(self, btn, rp, invert=False):
         """White arrows, a white ring with a dark ring outside it, and an accent blue fill while pressed.
@@ -1639,6 +2482,18 @@ class PageButtonsPlugin(BasePlugin):
         except Exception as e:
             _log("look: %s" % e)
 
+    def _toggle_sender_pics(self, btn):
+        """1.8.2 (owner 11-28-2026: "holding invert button on page up down ... should toggle hiding sender images"):
+        a hold on switch side flips the shared switch the No Sender Pictures plugin listens to. One preference
+        write, nothing redrawn here; the change shows when the chat is opened again."""
+        try:
+            btn.performHapticFeedback(Haptic.KEYBOARD_TAP)
+        except Exception:
+            pass
+        sp = jclass("org.telegram.messenger.ApplicationLoader").applicationContext.getSharedPreferences("xf_sender_pics", 0)
+        sp.edit().putBoolean("hide", not bool(sp.getBoolean("hide", True))).apply()
+        return True
+
     def _hide_cluster(self, btn, layout):
         """Long press on switch side: the whole cluster goes away until the topic is opened again."""
         st = self.chats.get(int(layout.hashCode()))
@@ -1670,12 +2525,59 @@ class PageButtonsPlugin(BasePlugin):
             self.step_dp = CIRCLE_DP * self.scale + self.gap_dp
             # 1.7.4: the free strip follows the button size (never under 57 dp, never over a third of 400 dp)
             self.gutter_px = dp(int(round(min(133.0, max(float(GUTTER_DP), CIRCLE_DP * self.scale + 8.0)))))
+            # 2.0.0: Offline Read sizes the reply bubbles with buttons itself; it reads the free strip from here
+            g = str(int(self.gutter_px) if self.enabled else 0)
+            if g != getattr(self, "gutter_pub", None):
+                try:
+                    jclass("java.lang.System").setProperty("xf.pb.gutter", g)
+                    self.gutter_pub = g
+                except Exception:
+                    pass
             try:
                 h = float(jclass("org.telegram.messenger.AndroidUtilities").displaySize.y)
             except Exception:
                 h = 0.0
             self.lift_px = float(round(h * self._num("lift", LIFT_DEFAULT, LIFT_MIN, LIFT_MAX) / 100.0))
+        if self.drag_lift is not None:
+            self.lift_px = self.drag_lift
         return self.enabled
+
+    def _box_growth(self, st):
+        """Pixels the message box is taller than its one line height (0 when unknown). The smallest height ever seen
+        is the one line height; it is kept in the settings so a chat that opens with a long draft is right at once."""
+        try:
+            civ = getattr(st, "civ", None)
+            if civ is None:
+                civ = get_private_field(st.chat, "chatInputViewsContainer")
+                st.civ = civ
+            if civ is None:
+                return 0.0
+            h = float(civ.getInputBubbleHeight())
+            if h < float(dp(36)):          # hidden, not laid out yet or mid way through its first appearance
+                return 0.0
+            low = self.box_min
+            if low is None:
+                try:
+                    low = float(self.get_setting("box_min", "0"))
+                except Exception:
+                    low = 0.0
+                if low < float(dp(36)) or low > float(dp(80)):
+                    low = 0.0
+                self.box_min = low
+            if low <= 0.0 or h < low - 0.5:
+                if h <= float(dp(80)):     # a one line box is never taller than this; a taller first sight waits
+                    self.box_min = h
+                    low = h
+                    try:
+                        self.set_setting("box_min", "%.1f" % h)
+                    except Exception:
+                        pass
+                else:
+                    low = float(dp(48))
+            return min(max(0.0, h - low), float(dp(400)))
+        except Exception as e:
+            _log("box growth: %s" % e)
+            return 0.0
 
     def _room(self, st, sc):
         """How many pixels a button resting at the bottom of the side column may move up and still sit wholly below
@@ -1721,6 +2623,10 @@ class PageButtonsPlugin(BasePlugin):
                     self._end_icon(h1)
                 except Exception as e:
                     _log("end icon: %s" % e)
+                try:
+                    self._drag_setup(st, h1.button)
+                except Exception as e:
+                    _log("drag setup: %s" % e)
                 end_vis = float(h1.visibilityAnimator.getFloatValue())
                 c = float(h1.counterVisibilityAnimator.getFloatValue())
                 base += (dp(44) + dp(10 + 10 * c)) * end_vis
@@ -1730,6 +2636,12 @@ class PageButtonsPlugin(BasePlugin):
         # the same extra room goes between the end arrow and page down (stock spacing there is a 44 dp circle + 10 dp)
         first = dp(self.step_dp - STEP_DP) if shown and base > 0 else 0
         lift = self.lift_px if shown else 0.0
+        # 1.7.6 (owner 11-20-2026: "Buttons must not move up while typing a draft"). XF raises the whole side column
+        # by the height of the message box, so every new line of a draft pushed the buttons up. The Height on screen
+        # value now means a fixed place on the screen: what the box has grown beyond one line comes off the lift, so
+        # the buttons stay still until the box itself reaches them. One float read, only when the column moved.
+        if lift > 0.0:
+            lift = max(0.0, lift - self._box_growth(st))
         # 1.7.2 (XF on the 8 Pro aborted in its render thread on 11-14-2026: "Unable to create layer for glass_down_0,
         # size 64x-64"). Every round button is a glass view; XF collects each one's place on screen and clips it to the
         # message list (ChatActivity.getMergedVisibleBlurredPositions: top = max(list top, top), bottom = min(list
@@ -1766,6 +2678,18 @@ class PageButtonsPlugin(BasePlugin):
             st.tries = 0
             room = max(0.0, room - above)   # what is left for this plugin's own buttons
             lift = max(0.0, min(lift, room - (base + first + step)))
+        # 1.9.2: with the Puck buttons the column holds seven of this plugin's buttons; when they do not all fit under the
+        # chat header the gap between them shrinks first (never below a 46 dp circle pitch, so none ever overlap), then
+        # the lift, and only then is a button hidden
+        has_puck = st.btn.get("pplay") is not None
+        n_own = 7 if has_puck else 4
+        if shown and room is not None and has_puck:
+            need = base + first + lift + step * (n_own - 1)
+            if need > room:
+                step = max(float(dp(46)) * sc, min(step, (room - base - first - lift) / float(n_own - 1)))
+                need = base + first + lift + step * (n_own - 1)
+                if need > room:
+                    lift = max(0.0, room - (base + first + step * (n_own - 1)))
         y = base + first + lift
         n_fit = 0
         if holders is not None and holders[BUTTON_PAGE_DOWN] is not None:
@@ -1773,8 +2697,10 @@ class PageButtonsPlugin(BasePlugin):
             if abs(eb.getScaleX() - sc) > 0.001 and end_vis >= 0.999:   # 1.5.0: the end button takes the same size
                 eb.setScaleX(float(sc))
                 eb.setScaleY(float(sc))
-        for which in ("down", "up", "top", "side"):
-            b = st.btn[which]
+        for which in ("down", "up", "pnext", "pplay", "pprev", "top", "side"):
+            b = st.btn.get(which)
+            if b is None:
+                continue
             fits = shown and (room is None or y <= room)
             if fits:
                 n_fit += 1
@@ -1783,11 +2709,13 @@ class PageButtonsPlugin(BasePlugin):
             b.setScaleX(float(sc))
             b.setScaleY(float(sc))
             b.setTranslationY(float(-y) if fits else 0.0)
+            if which[0] == "p":
+                b.setTranslationX(0.0)
             y += step
         # 1.7.3: when the column had to be lowered or a button hidden, the sizes may have been read in the middle of a
         # change (rotation, keyboard). Look once more a moment later; stop as soon as the numbers repeat.
         if shown and room is not None:
-            if lift < self.lift_px - 0.5 or n_fit < 4:
+            if lift < self.lift_px - 0.5 or n_fit < n_own:
                 key = (int(room), int(lift), n_fit)
                 if getattr(st, "settle", None) != key and not getattr(st, "waiting", False):
                     st.settle = key
